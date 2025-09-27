@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "nodemon index.js",
     "start": "node index.js",
+    "build": "echo 'Build completed - Node.js server ready for deployment'",
     "test": "jest",
     "db:seed": "node scripts/seedDatabase.js"
   },
