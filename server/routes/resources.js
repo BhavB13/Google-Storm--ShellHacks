@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const Resource = require('../models/Resource');
+const User = require('../models/User');
 const { auth, ngoOrAdmin } = require('../middleware/auth');
 const { body, query, validationResult } = require('express-validator');
 
@@ -30,48 +31,24 @@ router.get('/nearby', validateLocation, async (req, res) => {
 
     const { lat, lng, type, maxDistance = 10, emergency = false } = req.query;
     
-    const query = {
-      'location.coordinates': {
-        $near: {
-          $geometry: {
-            type: 'Point',
-            coordinates: [parseFloat(lng), parseFloat(lat)]
-          },
-          $maxDistance: maxDistance * 1609.34 // Convert miles to meters
-        }
-      },
-      status: 'active'
-    };
-
-    if (type && type !== 'all') {
-      query.type = type;
-    }
-
+    // Use Firebase Resource.findNearby method
+    const latitude = parseFloat(lat);
+    const longitude = parseFloat(lng);
+    const maxDistanceMiles = parseFloat(maxDistance);
+    
+    let resources = await Resource.findNearby(latitude, longitude, maxDistanceMiles, type);
+    
+    // Filter by emergency if specified
     if (emergency === 'true') {
-      query.isEmergencyResource = true;
+      resources = resources.filter(resource => resource.isEmergencyResource === true);
     }
 
-    const resources = await Resource.find(query)
-      .populate('submittedBy', 'profile.firstName profile.lastName profile.organization')
-      .limit(50)
-      .lean();
-
-    // Add distance calculation and open status
-    const resourcesWithDetails = resources.map(resource => {
-      const distance = calculateDistance(
-        parseFloat(lat), 
-        parseFloat(lng), 
-        resource.location.coordinates[1], 
-        resource.location.coordinates[0]
-      );
-
-      return {
-        ...resource,
-        distance: Math.round(distance * 100) / 100, // Round to 2 decimal places
-        distanceUnit: 'miles',
-        isCurrentlyOpen: checkIfOpen(resource)
-      };
-    });
+    // Add additional details
+    const resourcesWithDetails = resources.map(resource => ({
+      ...resource,
+      distanceUnit: 'miles',
+      isCurrentlyOpen: checkIfOpen(resource)
+    }));
 
     res.json({
       success: true,
@@ -101,49 +78,48 @@ router.get('/search', async (req, res) => {
       });
     }
 
-    const searchQuery = {
-      $and: [
-        { status: 'active' },
-        {
-          $or: [
-            { name: { $regex: q, $options: 'i' } },
-            { description: { $regex: q, $options: 'i' } },
-            { services: { $in: [new RegExp(q, 'i')] } },
-            { tags: { $in: [new RegExp(q, 'i')] } }
-          ]
-        }
-      ]
-    };
+    // For Firebase, we'll get all active resources and filter in JavaScript
+    let resources = await Resource.findAll({ status: 'active' });
+    
+    // Filter by search query (case-insensitive text search)
+    const searchTerm = q.toLowerCase();
+    resources = resources.filter(resource => {
+      const searchableText = [
+        resource.name,
+        resource.description,
+        ...(resource.amenities || []),
+        ...(resource.languages || [])
+      ].join(' ').toLowerCase();
+      
+      return searchableText.includes(searchTerm);
+    });
 
+    // Apply additional filters
     if (type && type !== 'all') {
-      searchQuery.$and.push({ type });
+      resources = resources.filter(resource => resource.type === type);
     }
 
     if (city) {
-      searchQuery.$and.push({ 'location.city': { $regex: city, $options: 'i' } });
+      resources = resources.filter(resource => 
+        resource.location && resource.location.city && 
+        resource.location.city.toLowerCase().includes(city.toLowerCase())
+      );
     }
 
     if (emergency === 'true') {
-      searchQuery.$and.push({ isEmergencyResource: true });
+      resources = resources.filter(resource => resource.isEmergencyResource === true);
     }
 
-    let resources = await Resource.find(searchQuery)
-      .populate('submittedBy', 'profile.firstName profile.lastName profile.organization')
-      .limit(50)
-      .lean();
-
-    // If user location provided, sort by distance
+    // If user location provided, add distance and sort
     if (lat && lng) {
       resources = resources.map(resource => {
-        const distance = calculateDistance(
-          parseFloat(lat), 
-          parseFloat(lng), 
-          resource.location.coordinates[1], 
-          resource.location.coordinates[0]
-        );
+        const distance = resource.distanceFrom(parseFloat(lat), parseFloat(lng));
         return { ...resource, distance };
       }).sort((a, b) => a.distance - b.distance);
     }
+
+    // Limit results
+    resources = resources.slice(0, 50);
 
     res.json({
       success: true,
@@ -164,15 +140,29 @@ router.get('/search', async (req, res) => {
 // GET /api/resources/:id - Get specific resource
 router.get('/:id', async (req, res) => {
   try {
-    const resource = await Resource.findById(req.params.id)
-      .populate('submittedBy', 'profile.firstName profile.lastName profile.organization')
-      .populate('reviews.user', 'profile.firstName profile.lastName');
+    const resource = await Resource.findById(req.params.id);
 
     if (!resource) {
       return res.status(404).json({
         success: false,
         error: 'Resource not found'
       });
+    }
+
+    // Optionally populate user info if needed
+    if (resource.addedBy) {
+      try {
+        const user = await User.findById(resource.addedBy);
+        if (user) {
+          resource.submittedBy = {
+            firstName: user.profile?.firstName,
+            lastName: user.profile?.lastName,
+            organization: user.profile?.organization?.name
+          };
+        }
+      } catch (userError) {
+        console.log('Could not populate user info:', userError.message);
+      }
     }
 
     res.json({
@@ -197,25 +187,35 @@ router.post('/', auth, validateResource, async (req, res) => {
       return res.status(400).json({ errors: errors.array() });
     }
 
+    // Get user to check permissions
+    const user = await User.findById(req.user.userId);
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        error: 'User not found'
+      });
+    }
+
     const resourceData = {
       ...req.body,
-      submittedBy: req.user.userId,
-      status: req.user.role === 'admin' || req.user.canVerifyResources ? 'active' : 'pending_verification'
+      addedBy: req.user.userId,
+      status: req.user.role === 'admin' || user.canVerifyResources() ? 'active' : 'pending_verification'
     };
 
     const resource = new Resource(resourceData);
     await resource.save();
 
     // Update user activity
-    await User.findByIdAndUpdate(req.user.userId, {
-      $inc: { 'activity.resourcesSubmitted': 1 }
-    });
+    user.activity.resourcesSubmitted = (user.activity.resourcesSubmitted || 0) + 1;
+    await user.update({ activity: user.activity });
 
     // Emit real-time update
-    req.app.get('io').emit('new-resource', {
-      resource: resource.toObject(),
-      location: resource.location.city
-    });
+    if (req.app.get('io')) {
+      req.app.get('io').emit('new-resource', {
+        resource: resource,
+        location: resource.location?.city
+      });
+    }
 
     res.status(201).json({
       success: true,
@@ -248,10 +248,19 @@ router.put('/:id', auth, validateResource, async (req, res) => {
       });
     }
 
+    // Get user to check permissions
+    const user = await User.findById(req.user.userId);
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        error: 'User not found'
+      });
+    }
+
     // Check permissions
-    const canEdit = resource.submittedBy.toString() === req.user.userId ||
+    const canEdit = resource.addedBy === req.user.userId ||
                    req.user.role === 'admin' ||
-                   req.user.canVerifyResources;
+                   user.canVerifyResources();
 
     if (!canEdit) {
       return res.status(403).json({
@@ -260,15 +269,12 @@ router.put('/:id', auth, validateResource, async (req, res) => {
       });
     }
 
-    const updatedResource = await Resource.findByIdAndUpdate(
-      req.params.id,
-      { ...req.body, lastUpdated: new Date() },
-      { new: true, runValidators: true }
-    ).populate('submittedBy', 'profile.firstName profile.lastName profile.organization');
+    const updates = { ...req.body, lastVerified: new Date() };
+    const updatedResource = await resource.update(updates);
 
     res.json({
       success: true,
-      data: updatedResource,
+      data: resource,
       message: 'Resource updated successfully'
     });
 
@@ -293,7 +299,7 @@ router.delete('/:id', auth, async (req, res) => {
     }
 
     // Check permissions
-    const canDelete = resource.submittedBy.toString() === req.user.userId ||
+    const canDelete = resource.addedBy === req.user.userId ||
                      req.user.role === 'admin';
 
     if (!canDelete) {
@@ -303,7 +309,7 @@ router.delete('/:id', auth, async (req, res) => {
       });
     }
 
-    await Resource.findByIdAndDelete(req.params.id);
+    await resource.delete();
 
     res.json({
       success: true,
@@ -334,6 +340,7 @@ function calculateDistance(lat1, lon1, lat2, lon2) {
 }
 
 function checkIfOpen(resource) {
+  if (!resource.schedule) return true; // Assume open if no schedule
   if (resource.schedule.is24Hours) return true;
   
   const now = new Date();
@@ -344,7 +351,7 @@ function checkIfOpen(resource) {
     minute: '2-digit' 
   });
   
-  const todaySchedule = resource.schedule.hours[dayName];
+  const todaySchedule = resource.schedule.hours && resource.schedule.hours[dayName];
   if (!todaySchedule || todaySchedule.closed) return false;
   
   return currentTime >= todaySchedule.open && currentTime <= todaySchedule.close;

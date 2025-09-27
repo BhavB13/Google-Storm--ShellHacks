@@ -101,10 +101,24 @@ When you run the app, you'll see:
 ## 🏗️ Technical Architecture
 
 - **Frontend**: Next.js 14 + TypeScript + Tailwind CSS
-- **Backend**: Node.js + Express + MongoDB
+- **Backend**: Node.js + Express + Firebase Firestore
 - **AI**: Google Gemini Pro API
 - **Maps**: Google Maps Platform APIs
+- **Database**: Firebase Firestore (migrated from MongoDB)
 - **Real-time**: WebSocket for live updates
+
+### 🔥 Firebase Integration
+
+The app has been **migrated from MongoDB to Firebase Firestore** for:
+- **Easier Setup**: No database server installation required
+- **Real-time Updates**: Built-in real-time synchronization
+- **Better Scalability**: Google Cloud infrastructure
+- **Demo Mode**: Works without Firebase credentials for development
+
+**Firebase Setup (Optional for Demo)**:
+1. Create a Firebase project at [Firebase Console](https://console.firebase.google.com/)
+2. Download service account key as `server/serviceAccountKey.json`
+3. The app automatically falls back to demo mode if Firebase is unavailable
 
 Start the demo with: `npm run dev`
 - Frontend: http://localhost:3000

@@ -182,9 +182,11 @@ router.post('/:id/approve', auth, ngoOrAdmin, async (req, res) => {
     await saveContribution(contribution);
 
     // Update user activity
-    await User.findByIdAndUpdate(contribution.userId, {
-      $inc: { 'activity.resourcesVerified': 1 }
-    });
+    const user = await User.findById(contribution.userId);
+    if (user) {
+      user.activity.resourcesVerified = (user.activity.resourcesVerified || 0) + 1;
+      await user.update({ activity: user.activity });
+    }
 
     res.json({
       success: true,

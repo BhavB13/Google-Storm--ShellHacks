@@ -1,5 +1,5 @@
 import '../styles/globals.css'
-import type { Metadata } from 'next'
+import type { Metadata, Viewport } from 'next'
 import { Inter } from 'next/font/google'
 import { AuthProvider } from '../contexts/AuthContext'
 import { LocationProvider } from '../contexts/LocationContext'
@@ -12,14 +12,24 @@ export const metadata: Metadata = {
   description: 'Find shelters, food banks, clinics, and volunteer opportunities with AI assistance and real-time maps.',
   keywords: 'emergency, shelter, food bank, clinic, community, help, disaster relief, Miami, hurricane',
   authors: [{ name: 'Google Storm Team' }],
+  metadataBase: new URL('https://google-storm.vercel.app'),
   openGraph: {
     title: 'Google Storm - AI-Powered Community Help',
     description: 'Your AI-powered navigator for community resources during emergencies and everyday challenges.',
     type: 'website',
     locale: 'en_US',
   },
-  viewport: 'width=device-width, initial-scale=1',
-  themeColor: '#2563eb',
+}
+
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  maximumScale: 1,
+  userScalable: false,
+  themeColor: [
+    { media: '(prefers-color-scheme: light)', color: '#2563eb' },
+    { media: '(prefers-color-scheme: dark)', color: '#1e40af' }
+  ]
 }
 
 export default function RootLayout({

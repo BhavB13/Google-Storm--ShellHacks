@@ -22,20 +22,13 @@ router.get('/status', [
 
     const { lat, lng, radius = 25 } = req.query;
     
-    // Get emergency resources in the area
-    const emergencyResources = await Resource.find({
-      'location.coordinates': {
-        $near: {
-          $geometry: {
-            type: 'Point',
-            coordinates: [parseFloat(lng), parseFloat(lat)]
-          },
-          $maxDistance: radius * 1609.34 // Convert miles to meters
-        }
-      },
-      isEmergencyResource: true,
-      status: 'active'
-    }).lean();
+    // Get emergency resources in the area using Firebase
+    const latitude = parseFloat(lat);
+    const longitude = parseFloat(lng);
+    const maxDistance = parseFloat(radius);
+    
+    const allResources = await Resource.findNearby(latitude, longitude, maxDistance);
+    const emergencyResources = allResources.filter(resource => resource.isEmergencyResource === true);
 
     // Get resource availability statistics
     const stats = {
@@ -105,21 +98,11 @@ router.get('/shelters', [
 
     const { lat, lng, radius = 25 } = req.query;
 
-    const shelters = await Resource.find({
-      'location.coordinates': {
-        $near: {
-          $geometry: {
-            type: 'Point',
-            coordinates: [parseFloat(lng), parseFloat(lat)]
-          },
-          $maxDistance: radius * 1609.34
-        }
-      },
-      type: 'shelter',
-      status: 'active'
-    })
-    .populate('submittedBy', 'profile.firstName profile.lastName profile.organization')
-    .lean();
+    const latitude = parseFloat(lat);
+    const longitude = parseFloat(lng);
+    const maxDistance = parseFloat(radius);
+    
+    const shelters = await Resource.findNearby(latitude, longitude, maxDistance, 'shelter');
 
     // Add real-time information
     const sheltersWithInfo = shelters.map(shelter => ({
@@ -175,9 +158,8 @@ router.post('/activate', auth, async (req, res) => {
     }
 
     // Update user emergency activation count
-    await User.findByIdAndUpdate(req.user.userId, {
-      $inc: { 'activity.emergencyActivations': 1 }
-    });
+    user.activity.emergencyActivations = (user.activity.emergencyActivations || 0) + 1;
+    await user.update({ activity: user.activity });
 
     // Get user's location for nearby emergency resources
     let nearbyResources = [];

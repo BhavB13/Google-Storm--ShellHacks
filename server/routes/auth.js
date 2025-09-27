@@ -33,7 +33,7 @@ router.post('/register', registerValidation, async (req, res) => {
     const { email, password, profile, role = 'user', location } = req.body;
 
     // Check if user already exists
-    const existingUser = await User.findOne({ email });
+    const existingUser = await User.findByEmail(email);
     if (existingUser) {
       return res.status(400).json({
         success: false,
@@ -51,17 +51,19 @@ router.post('/register', registerValidation, async (req, res) => {
       status: 'active' // Auto-activate for MVP, could require email verification later
     });
 
+    // Hash password before saving
+    await user.hashPassword();
     await user.save();
 
     // Generate JWT token
     const token = jwt.sign(
-      { userId: user._id, email: user.email, role: user.role },
-      process.env.JWT_SECRET,
+      { userId: user.id, email: user.email, role: user.role },
+      process.env.JWT_SECRET || 'dev-secret-key',
       { expiresIn: '7d' }
     );
 
     // Remove password from response
-    const userResponse = user.toObject();
+    const userResponse = { ...user };
     delete userResponse.password;
 
     res.status(201).json({
@@ -96,7 +98,7 @@ router.post('/login', loginValidation, async (req, res) => {
     const { email, password } = req.body;
 
     // Find user by email
-    const user = await User.findOne({ email });
+    const user = await User.findByEmail(email);
     if (!user) {
       return res.status(401).json({
         success: false,
@@ -126,13 +128,13 @@ router.post('/login', loginValidation, async (req, res) => {
 
     // Generate JWT token
     const token = jwt.sign(
-      { userId: user._id, email: user.email, role: user.role },
-      process.env.JWT_SECRET,
+      { userId: user.id, email: user.email, role: user.role },
+      process.env.JWT_SECRET || 'dev-secret-key',
       { expiresIn: '7d' }
     );
 
     // Remove password from response
-    const userResponse = user.toObject();
+    const userResponse = { ...user };
     delete userResponse.password;
 
     res.json({
@@ -156,7 +158,7 @@ router.post('/login', loginValidation, async (req, res) => {
 // GET /api/auth/profile - Get current user profile
 router.get('/profile', auth, async (req, res) => {
   try {
-    const user = await User.findById(req.user.userId).select('-password');
+    const user = await User.findById(req.user.userId);
     if (!user) {
       return res.status(404).json({
         success: false,
@@ -164,9 +166,13 @@ router.get('/profile', auth, async (req, res) => {
       });
     }
 
+    // Remove password from response
+    const userResponse = { ...user };
+    delete userResponse.password;
+
     res.json({
       success: true,
-      data: user
+      data: userResponse
     });
 
   } catch (error) {
@@ -204,15 +210,23 @@ router.put('/profile', auth, [
       }
     });
 
-    const user = await User.findByIdAndUpdate(
-      req.user.userId,
-      { $set: updates },
-      { new: true, runValidators: true }
-    ).select('-password');
+    const user = await User.findById(req.user.userId);
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        error: 'User not found'
+      });
+    }
+
+    await user.update(updates);
+    
+    // Remove password from response
+    const userResponse = { ...user };
+    delete userResponse.password;
 
     res.json({
       success: true,
-      data: user,
+      data: userResponse,
       message: 'Profile updated successfully'
     });
 
@@ -260,6 +274,7 @@ router.post('/change-password', auth, [
 
     // Update password
     user.password = newPassword;
+    await user.hashPassword();
     await user.save();
 
     res.json({
@@ -310,7 +325,7 @@ router.post('/forgot-password', [
     }
 
     const { email } = req.body;
-    const user = await User.findOne({ email });
+    const user = await User.findByEmail(email);
 
     // Always return success to prevent email enumeration
     if (!user) {
@@ -358,10 +373,15 @@ router.post('/reset-password', [
 
     const { token, password } = req.body;
 
-    const user = await User.findOne({
-      'resetPassword.token': token,
-      'resetPassword.expires': { $gt: Date.now() }
-    });
+    // For Firebase implementation, we need to find users with matching reset tokens
+    // This is a simplified approach - in production you might want to store tokens separately
+    const allUsers = await User.findAll();
+    const user = allUsers.find(u => 
+      u.resetPassword && 
+      u.resetPassword.token === token && 
+      u.resetPassword.expires && 
+      new Date(u.resetPassword.expires) > new Date()
+    );
 
     if (!user) {
       return res.status(400).json({
@@ -374,6 +394,7 @@ router.post('/reset-password', [
     user.password = password;
     user.resetPassword.token = undefined;
     user.resetPassword.expires = undefined;
+    await user.hashPassword();
     await user.save();
 
     res.json({

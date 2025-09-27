@@ -37,7 +37,7 @@ router.post('/message', chatValidation, async (req, res) => {
       try {
         const jwt = require('jsonwebtoken');
         const decoded = jwt.verify(userToken, process.env.JWT_SECRET);
-        user = await User.findById(decoded.userId).select('-password');
+        user = await User.findById(decoded.userId);
       } catch (error) {
         // Continue without user context if token is invalid
       }
@@ -53,9 +53,8 @@ router.post('/message', chatValidation, async (req, res) => {
 
     // Update user activity if authenticated
     if (user) {
-      await User.findByIdAndUpdate(user._id, {
-        $inc: { 'activity.chatSessions': 1 }
-      });
+      user.activity.chatSessions = (user.activity.chatSessions || 0) + 1;
+      await user.update({ activity: user.activity });
     }
 
     // Parse AI response to extract resource recommendations

@@ -11,9 +11,15 @@ import { useLocation } from '../contexts/LocationContext'
 import { useLanguage } from '../contexts/LanguageContext'
 
 // Dynamic import to avoid SSR issues with Google Maps
-const GoogleMap = dynamic(() => import('../components/GoogleMap'), {
+const GoogleMap = dynamic(() => import('../components/GoogleMap').then(mod => ({ default: mod.default })), {
   ssr: false,
-  loading: () => <div className="h-96 bg-gray-200 animate-pulse rounded-lg"></div>
+  loading: () => <div className="h-96 bg-gray-200 animate-pulse rounded-lg flex items-center justify-center text-gray-500">Loading Map...</div>
+})
+
+// Fallback demo map for development
+const DemoMap = dynamic(() => import('../components/DemoMap'), {
+  ssr: false,
+  loading: () => <div className="h-96 bg-gray-200 animate-pulse rounded-lg flex items-center justify-center text-gray-500">Loading Demo Map...</div>
 })
 
 interface Resource {
@@ -43,6 +49,7 @@ export default function HomePage() {
   const [loading, setLoading] = useState(true)
   const [isChatOpen, setIsChatOpen] = useState(false)
   const [selectedResource, setSelectedResource] = useState<Resource | null>(null)
+  const [mapError, setMapError] = useState(false)
 
   useEffect(() => {
     // Get user location
@@ -190,16 +197,29 @@ export default function HomePage() {
               </div>
               
               {userLocation ? (
-                <GoogleMap
-                  center={userLocation}
-                  resources={transformResourcesForMap(resources)}
-                  userLocation={userLocation}
-                  onResourceSelect={(mapResource) => {
-                    const originalResource = resources.find(r => r._id === mapResource.id)
-                    if (originalResource) handleResourceSelect(originalResource)
-                  }}
-                  isEmergencyMode={isEmergencyMode}
-                />
+                !mapError ? (
+                  <GoogleMap
+                    center={userLocation}
+                    resources={transformResourcesForMap(resources)}
+                    userLocation={userLocation}
+                    onResourceSelect={(mapResource) => {
+                      const originalResource = resources.find(r => r._id === mapResource.id)
+                      if (originalResource) handleResourceSelect(originalResource)
+                    }}
+                    isEmergencyMode={isEmergencyMode}
+                  />
+                ) : (
+                  <DemoMap
+                    center={userLocation}
+                    resources={transformResourcesForMap(resources)}
+                    userLocation={userLocation}
+                    onResourceSelect={(mapResource) => {
+                      const originalResource = resources.find(r => r._id === mapResource.id)
+                      if (originalResource) handleResourceSelect(originalResource)
+                    }}
+                    isEmergencyMode={isEmergencyMode}
+                  />
+                )
               ) : (
                 <div className="h-96 bg-gray-200 animate-pulse rounded-lg flex items-center justify-center">
                   <LoadingSpinner />
